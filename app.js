@@ -342,6 +342,7 @@ async function generarInforme() {
   $('#infPages').innerHTML = '';
   $('#infActions').hidden = true;
   $('#infMail').classList.add('hidden');
+  $('#infMail').textContent = '';
   $('#btnReenviar').classList.add('hidden');
   try {
     ultimoPDF = await Report.build(state, vis, pend, resumenSemana(), (msg, img) => {
