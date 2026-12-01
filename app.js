@@ -43,8 +43,61 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-let state = { fecha: hoyISO(), inspector: 'IVM-3', items: [] };
-async function save() { await DB.set('state', state); }
+let state = { fecha: hoyISO(), inspector: 'IVM-3', items: [], semana: {} };
+async function save() { registrarDia(); await DB.set('state', state); }
+
+// ---------------- seguimiento semanal (se reinicia cada lunes) ----------------
+// Guarda una "foto" sin imágenes del listado de cada día; el informe junta los días de la semana.
+const isoDe = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function lunesDe(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const f = new Date(y, m - 1, d);
+  f.setDate(f.getDate() - ((f.getDay() + 6) % 7));
+  return isoDe(f);
+}
+function registrarDia() {
+  const dias = (state.semana && typeof state.semana === 'object') ? state.semana : {};
+  const lun = lunesDe(state.fecha);
+  for (const k of Object.keys(dias)) if (k < lun) delete dias[k]; // semana anterior: fuera
+  // se fusiona con lo ya guardado ese día, para no perderlo si se pulsa «Empezar día nuevo»
+  const hoy = new Map((dias[state.fecha] || []).map((o) => [o.id || claveObra(o), o]));
+  for (const i of state.items) {
+    hoy.set(i.id, { id: i.id, codigo: i.codigo, direccion: i.direccion, tipo: i.tipo, pct: i.visitada ? i.pct : null, hora: i.hora });
+  }
+  dias[state.fecha] = [...hoy.values()];
+  state.semana = dias;
+}
+function olvidarEnSemana(id) {
+  const d = state.semana && state.semana[state.fecha];
+  if (d) state.semana[state.fecha] = d.filter((o) => o.id !== id);
+}
+const claveObra = (o) => (o.codigo ? o.codigo.toUpperCase() : `${(o.direccion || '').toLowerCase()}|${(o.tipo || '').toLowerCase()}`);
+function resumenSemana() {
+  registrarDia();
+  const lun = lunesDe(state.fecha);
+  const dias = Object.keys(state.semana).filter((k) => k >= lun && k <= state.fecha).sort();
+  const obras = new Map();
+  for (const dia of dias) {
+    for (const o of state.semana[dia]) {
+      const k = claveObra(o);
+      let r = obras.get(k);
+      if (!r) { r = { codigo: o.codigo, direccion: o.direccion, tipo: o.tipo, desde: dia, ultima: null, pct: null, fin: null }; obras.set(k, r); }
+      if (o.direccion) r.direccion = o.direccion;
+      if (o.tipo) r.tipo = o.tipo;
+      if (o.codigo) r.codigo = o.codigo;
+      if (o.pct !== null && o.pct !== undefined) {
+        r.ultima = dia; r.pct = o.pct;
+        if (o.pct === 100 && !r.fin) r.fin = dia;
+      }
+    }
+  }
+  const todas = [...obras.values()];
+  return {
+    lunes: lun, hasta: state.fecha,
+    terminadas: todas.filter((r) => r.fin).sort((a, b) => a.fin.localeCompare(b.fin)),
+    pendientes: todas.filter((r) => !r.fin).sort((a, b) => a.desde.localeCompare(b.desde) || (b.pct ?? -1) - (a.pct ?? -1))
+  };
+}
 
 // ---------------- lectura del listado de WhatsApp ----------------
 const MINUS = new Set(['de', 'del', 'la', 'las', 'los', 'el', 'y', 'e', 'en', 'a']);
@@ -238,6 +291,7 @@ async function borrarFicha() {
   if (!cur) return;
   if (!confirm('¿Eliminar esta obra del listado?')) return;
   state.items = state.items.filter((x) => x.id !== cur.id);
+  olvidarEnSemana(cur.id);
   await save();
   render();
   cerrarFicha();
@@ -288,7 +342,7 @@ async function generarInforme() {
   $('#infPages').innerHTML = '';
   $('#infActions').hidden = true;
   try {
-    ultimoPDF = await Report.build(state, vis, pend, (msg, img) => {
+    ultimoPDF = await Report.build(state, vis, pend, resumenSemana(), (msg, img) => {
       $('#infProg').textContent = msg;
       if (img) { const i = new Image(); i.src = img; $('#infPages').appendChild(i); }
     });
@@ -321,6 +375,7 @@ async function init() {
   try {
     const s = await DB.get('state');
     if (s) state = s;
+    if (!state.semana || typeof state.semana !== 'object') state.semana = {};
   } catch (e) { console.warn(e); }
   render();
 
@@ -347,8 +402,8 @@ async function init() {
   $('#mFecha').onchange = async (e) => { if (e.target.value) { state.fecha = e.target.value; await save(); render(); } };
   $('#mInsp').onchange = async (e) => { state.inspector = e.target.value.trim().toUpperCase() || state.inspector; await save(); render(); };
   $('#btnNuevoDia').onclick = async () => {
-    if (!confirm('Se borrarán todas las obras y fotos de este listado. ¿Seguro?')) return;
-    state = { fecha: hoyISO(), inspector: state.inspector, items: [] };
+    if (!confirm('Se borrarán todas las obras y fotos de este listado (el seguimiento semanal se conserva). ¿Seguro?')) return;
+    state = { fecha: hoyISO(), inspector: state.inspector, items: [], semana: state.semana || {} };
     await save(); render(); $('#dlgMenu').classList.add('hidden');
   };
 
