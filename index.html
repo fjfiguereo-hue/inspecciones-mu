@@ -152,6 +152,12 @@
       <span class="lbl">Código inspector</span>
       <input type="text" id="mInsp" autocapitalize="characters">
     </div>
+    <div class="field">
+      <span class="lbl">Envío automático por correo</span>
+      <input type="url" id="mMailUrl" placeholder="Dirección del servicio (https://script.google.com/…)" autocomplete="off">
+      <input type="text" id="mMailKey" placeholder="Clave" autocomplete="off" style="margin-top:8px">
+      <div class="muted" style="margin:6px 0 0;font-size:12.5px">Si está configurado, cada informe generado se envía solo por correo.</div>
+    </div>
     <button class="btn danger block" id="btnNuevoDia">Empezar día nuevo (borrar todo)</button>
     <div class="modal-actions">
       <button class="btn primary" data-close>Hecho</button>
@@ -165,8 +171,10 @@
     <h3 id="infTitle">Generando informe…</h3>
     <div id="infProg" class="muted"></div>
     <div id="infPages" class="pages"></div>
+    <div id="infMail" class="muted hidden"></div>
     <div class="modal-actions" id="infActions" hidden>
       <button class="btn ghost" data-close>Cerrar</button>
+      <button class="btn ghost hidden" id="btnReenviar">✉️ Reintentar envío</button>
       <button class="btn ghost" id="btnDescargar">Descargar</button>
       <button class="btn primary" id="btnCompartir">Compartir</button>
     </div>

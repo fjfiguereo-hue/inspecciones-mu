@@ -341,6 +341,8 @@ async function generarInforme() {
   $('#infTitle').textContent = 'Generando informe…';
   $('#infPages').innerHTML = '';
   $('#infActions').hidden = true;
+  $('#infMail').classList.add('hidden');
+  $('#btnReenviar').classList.add('hidden');
   try {
     ultimoPDF = await Report.build(state, vis, pend, resumenSemana(), (msg, img) => {
       $('#infProg').textContent = msg;
@@ -349,6 +351,7 @@ async function generarInforme() {
     $('#infTitle').textContent = nombrePDF();
     $('#infProg').textContent = `${vis.length} inspecciones · ${(ultimoPDF.size / 1048576).toFixed(1)} MB`;
     $('#infActions').hidden = false;
+    enviarCorreo();
     $('#btnCompartir').hidden = !(navigator.canShare && navigator.canShare({ files: [new File([ultimoPDF], nombrePDF(), { type: 'application/pdf' })] }));
   } catch (err) {
     console.error(err);
@@ -357,6 +360,44 @@ async function generarInforme() {
     $('#infActions').hidden = false;
   }
 }
+// ---------------- envío por correo (servicio Google Apps Script) ----------------
+const blobB64 = (blob) => new Promise((res, rej) => {
+  const r = new FileReader();
+  r.onload = () => res(String(r.result).split(',')[1]);
+  r.onerror = () => rej(r.error);
+  r.readAsDataURL(blob);
+});
+async function enviarCorreo() {
+  const c = state.correo || {};
+  const el = $('#infMail');
+  $('#btnReenviar').classList.add('hidden');
+  if (!c.url || !ultimoPDF) { el.classList.add('hidden'); return; }
+  el.className = 'muted';
+  el.textContent = '✉️ Enviando copia por correo…';
+  try {
+    if (!navigator.onLine) throw new Error('sin conexión a internet');
+    const vis = state.items.filter((i) => i.visitada);
+    const r = await fetch(c.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // evita la petición previa CORS
+      body: JSON.stringify({
+        clave: c.clave || '', nombre: nombrePDF(), fecha: state.fecha, inspector: state.inspector,
+        resumen: `Inspecciones: ${vis.length} · Terminadas: ${vis.filter((i) => i.pct === 100).length}`,
+        pdf: await blobB64(ultimoPDF)
+      })
+    });
+    let j;
+    try { j = await r.json(); } catch { throw new Error(`respuesta no válida del servicio (${r.status})`); }
+    if (!j.ok) throw new Error(j.error || 'error del servicio');
+    el.className = 'ok';
+    el.textContent = `✉️ Copia enviada a ${j.para} ✓`;
+  } catch (e) {
+    el.className = 'err';
+    el.textContent = `✉️ No se pudo enviar el correo: ${e.message || e}`;
+    $('#btnReenviar').classList.remove('hidden');
+  }
+}
+
 function descargar() {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(ultimoPDF);
@@ -397,13 +438,23 @@ async function init() {
   $('#btnDescargar').onclick = descargar;
   $('#btnCompartir').onclick = compartir;
 
-  const openMenu = () => { $('#mFecha').value = state.fecha; $('#mInsp').value = state.inspector; abrir('#dlgMenu'); };
+  const openMenu = () => {
+    $('#mFecha').value = state.fecha; $('#mInsp').value = state.inspector;
+    $('#mMailUrl').value = (state.correo && state.correo.url) || ''; $('#mMailKey').value = (state.correo && state.correo.clave) || '';
+    abrir('#dlgMenu');
+  };
+  const guardarCorreo = async () => {
+    state.correo = { url: $('#mMailUrl').value.trim(), clave: $('#mMailKey').value.trim() };
+    await save();
+  };
+  $('#mMailUrl').onchange = guardarCorreo; $('#mMailKey').onchange = guardarCorreo;
+  $('#btnReenviar').onclick = enviarCorreo;
   $('#btnMenu').onclick = openMenu; $('#btnInspector').onclick = openMenu;
   $('#mFecha').onchange = async (e) => { if (e.target.value) { state.fecha = e.target.value; await save(); render(); } };
   $('#mInsp').onchange = async (e) => { state.inspector = e.target.value.trim().toUpperCase() || state.inspector; await save(); render(); };
   $('#btnNuevoDia').onclick = async () => {
     if (!confirm('Se borrarán todas las obras y fotos de este listado (el seguimiento semanal se conserva). ¿Seguro?')) return;
-    state = { fecha: hoyISO(), inspector: state.inspector, items: [], semana: state.semana || {} };
+    state = { fecha: hoyISO(), inspector: state.inspector, items: [], semana: state.semana || {}, correo: state.correo };
     await save(); render(); $('#dlgMenu').classList.add('hidden');
   };
 
