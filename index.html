@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Inspecciones MU</title>
+<meta name="theme-color" content="#1d2f6f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Inspecciones MU">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="assets/icon-512.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ======== PANTALLA PRINCIPAL ======== -->
+<div id="main" class="screen">
+  <header class="topbar">
+    <div class="tb-row">
+      <div>
+        <div class="tb-title">Inspecciones MU</div>
+        <div class="tb-sub"><span id="lblFecha"></span> · Inspector <button class="link" id="btnInspector"></button></div>
+      </div>
+      <button class="icon-btn" id="btnMenu" aria-label="Menú">⋯</button>
+    </div>
+    <div class="progress"><div class="progress-bar" id="progBar"></div></div>
+    <div class="tb-prog" id="lblProg"></div>
+  </header>
+
+  <main id="lista" class="lista"></main>
+
+  <div id="empty" class="empty hidden">
+    <div class="empty-ico">📋</div>
+    <h2>Sin obras para hoy</h2>
+    <p>Copia el listado que llega por WhatsApp y pégalo aquí.</p>
+    <button class="btn primary big" id="btnPegarEmpty">Pegar listado de WhatsApp</button>
+  </div>
+
+  <footer class="bottombar">
+    <button class="btn ghost" id="btnAdd">＋ Obra</button>
+    <button class="btn ghost" id="btnPegar">📋 Listado</button>
+    <button class="btn primary" id="btnInforme">Generar informe</button>
+  </footer>
+</div>
+
+<!-- ======== FICHA ======== -->
+<div id="ficha" class="screen sheet hidden">
+  <header class="sheet-head">
+    <button class="icon-btn" id="fBack" aria-label="Volver">‹</button>
+    <div class="sheet-title" id="fTitle">Inspección</div>
+    <button class="icon-btn danger" id="fDelete" aria-label="Eliminar">🗑</button>
+  </header>
+  <div class="sheet-body">
+    <label class="photo" id="fPhotoBox">
+      <input type="file" accept="image/*" capture="environment" id="fPhoto" hidden>
+      <img id="fPhotoImg" alt="">
+      <div class="photo-ph" id="fPhotoPh"><div class="cam">📷</div>Hacer foto</div>
+      <div class="photo-retake hidden" id="fRetake">📷 Repetir foto</div>
+    </label>
+    <label class="gal-link"><input type="file" accept="image/*" id="fPhotoGal" hidden>o elegir de la galería</label>
+
+    <div class="field">
+      <span class="lbl">Dirección</span>
+      <input type="text" id="fDir" autocomplete="off">
+    </div>
+    <div class="field">
+      <span class="lbl">Obra</span>
+      <div class="chips" id="fTipoChips"></div>
+      <input type="text" id="fTipo" autocomplete="off">
+    </div>
+
+    <div class="field row2">
+      <div>
+        <span class="lbl">Operarios presentes</span>
+        <div class="stepper" data-target="fOper">
+          <button type="button" data-d="-1">−</button><output id="fOper">0</output><button type="button" data-d="1">＋</button>
+        </div>
+      </div>
+      <div>
+        <span class="lbl">Maquinistas</span>
+        <div class="stepper" data-target="fMaq">
+          <button type="button" data-d="-1">−</button><output id="fMaq">0</output><button type="button" data-d="1">＋</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="field">
+      <span class="lbl">Porcentaje de ejecución</span>
+      <div class="seg" id="fPct">
+        <button type="button" data-v="0">Inicio</button>
+        <button type="button" data-v="25">25%</button>
+        <button type="button" data-v="50">50%</button>
+        <button type="button" data-v="75">75%</button>
+        <button type="button" data-v="100">100%</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <span class="lbl">Observaciones</span>
+      <input type="text" id="fObs" placeholder="Por defecto: «N operarios»">
+    </div>
+
+    <div class="field row2">
+      <div>
+        <span class="lbl">Hora de inspección</span>
+        <input type="time" id="fHora">
+      </div>
+      <div>
+        <span class="lbl">Código GECOR</span>
+        <input type="text" id="fCod" placeholder="No tiene" autocapitalize="characters" autocomplete="off">
+      </div>
+    </div>
+
+    <label class="check">
+      <input type="checkbox" id="fComp">
+      <span>Mismo equipo que otra obra <small>(no sumar sus operarios al total)</small></span>
+    </label>
+  </div>
+  <footer class="sheet-foot">
+    <button class="btn primary big block" id="fSave">Guardar visita</button>
+  </footer>
+</div>
+
+<!-- ======== PEGAR LISTADO ======== -->
+<div id="dlgPegar" class="modal hidden">
+  <div class="modal-card">
+    <h3>Listado del día</h3>
+    <p class="muted">Pega el mensaje de WhatsApp tal cual. Se detectan los códigos GECOR, las direcciones y las calas.</p>
+    <button class="btn ghost block" id="btnClip">📋 Pegar del portapapeles</button>
+    <textarea id="txtListado" rows="8" placeholder="* ALC-2026/10835 CALLE BALBAINA, 5&#10;_________________&#10;* CALA CALLE SAN FRANCISCO, 28 (ENDESA)"></textarea>
+    <div id="pegarPreview" class="preview"></div>
+    <div class="modal-actions">
+      <button class="btn ghost" data-close>Cancelar</button>
+      <button class="btn primary" id="btnCargar" disabled>Añadir</button>
+    </div>
+  </div>
+</div>
+
+<!-- ======== MENÚ ======== -->
+<div id="dlgMenu" class="modal hidden">
+  <div class="modal-card">
+    <h3>Opciones</h3>
+    <div class="field">
+      <span class="lbl">Fecha del informe</span>
+      <input type="date" id="mFecha">
+    </div>
+    <div class="field">
+      <span class="lbl">Código inspector</span>
+      <input type="text" id="mInsp" autocapitalize="characters">
+    </div>
+    <button class="btn danger block" id="btnNuevoDia">Empezar día nuevo (borrar todo)</button>
+    <div class="modal-actions">
+      <button class="btn primary" data-close>Hecho</button>
+    </div>
+  </div>
+</div>
+
+<!-- ======== RESULTADO INFORME ======== -->
+<div id="dlgInforme" class="modal hidden">
+  <div class="modal-card wide">
+    <h3 id="infTitle">Generando informe…</h3>
+    <div id="infProg" class="muted"></div>
+    <div id="infPages" class="pages"></div>
+    <div class="modal-actions" id="infActions" hidden>
+      <button class="btn ghost" data-close>Cerrar</button>
+      <button class="btn ghost" id="btnDescargar">Descargar</button>
+      <button class="btn primary" id="btnCompartir">Compartir</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<!-- Contenedor oculto donde se maquetan las páginas del informe -->
+<div id="reportStage" aria-hidden="true"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="report.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
