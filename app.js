@@ -214,7 +214,7 @@ function abrirFicha(id) {
   pintarChips();
   pintarFoto();
   fotoPendiente = null;
-  $('#fSaveRoll').classList.add('hidden');
+  pintarBotonCarrete(null);
   $('#ficha').classList.remove('hidden');
   $('#ficha .sheet-body').scrollTop = 0;
   history.pushState({ ficha: id }, '');
@@ -255,28 +255,46 @@ async function comprimir(file) {
 }
 // ---------- copia de la foto en el carrete del móvil ----------
 // Una web no puede escribir en Fotos sin que la persona lo confirme:
-//  · iPhone/iPad: se abre el menú Compartir → «Guardar imagen» (si iOS no lo deja abrir solo, aparece un botón).
+//  · iPhone/iPad: botón «Guardar en Fotos» → menú Compartir → «Guardar imagen».
+//    (iOS solo abre Compartir si se llama justo al pulsar un botón, por eso no se intenta solo.)
 //  · Android y otros: se descarga la foto original (queda en Descargas, visible en la Galería).
 const esIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 let fotoPendiente = null;
 function nombreFoto() {
-  const base = (cur && (cur.codigo || $('#fCod').value) || 'obra').replace(/[^\w-]+/g, '-');
+  const base = (cur && ($('#fCod').value || cur.codigo) || 'obra').trim().replace(/[^\w-]+/g, '-') || 'obra';
   return `${base}_${state.fecha}_${ahora().replace(':', '')}.jpg`;
 }
-async function compartirFoto(file) {
-  await navigator.share({ files: [file] });
-  fotoPendiente = null;
-  $('#fSaveRoll').classList.add('hidden');
-  toast('Foto guardada en el móvil ✓');
+function pintarBotonCarrete(estado) {
+  const b = $('#fSaveRoll');
+  b.classList.toggle('hidden', !estado);
+  b.disabled = estado === 'ok';
+  b.className = 'btn block ' + (estado === 'ok' ? 'ghost' : 'primary') + (estado ? '' : ' hidden');
+  b.textContent = estado === 'ok' ? '✓ Foto guardada en el carrete' : '📥 Guardar foto en el carrete';
 }
-function guardarEnCarrete(original) {
-  const file = new File([original], nombreFoto(), { type: original.type || 'image/jpeg' });
-  if (esIOS && navigator.canShare && navigator.canShare({ files: [file] })) {
-    fotoPendiente = file;
-    compartirFoto(file).catch((err) => {
-      if (err && err.name === 'AbortError') return; // la ha cerrado: no insistir
-      $('#fSaveRoll').classList.remove('hidden');   // iOS pide pulsar un botón
-    });
+function guardarFotoIOS() {
+  if (!fotoPendiente) return;
+  // share() tiene que llamarse en este mismo toque, sin esperas antes
+  navigator.share({ files: [fotoPendiente] }).then(() => {
+    fotoPendiente = null;
+    pintarBotonCarrete('ok');
+  }).catch((err) => {
+    if (err && err.name === 'AbortError') return; // ha cerrado el menú: el botón sigue ahí
+    toast(`No se pudo abrir Compartir (${err && err.name || err}). Usa la app Cámara y «elegir de la galería».`, 6000);
+  });
+}
+async function guardarEnCarrete(original) {
+  // copia en memoria: en iPhone el archivo de la cámara puede dejar de ser legible después
+  const buf = await original.arrayBuffer();
+  const tipo = /^image\/(jpeg|png|heic|heif)$/.test(original.type) ? original.type : 'image/jpeg';
+  const file = new File([buf], nombreFoto().replace(/\.jpg$/, tipo === 'image/png' ? '.png' : tipo.includes('hei') ? '.heic' : '.jpg'), { type: tipo });
+  if (esIOS) {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      fotoPendiente = file;
+      pintarBotonCarrete('pend');
+      toast('Pulsa «Guardar foto en el carrete» y luego «Guardar imagen»', 4000);
+    } else {
+      toast('Este iPhone no permite guardar desde la web. Usa la app Cámara y «elegir de la galería».', 6000);
+    }
     return;
   }
   const a = document.createElement('a');
@@ -288,16 +306,19 @@ function guardarEnCarrete(original) {
 }
 
 async function onFoto(e) {
-  const f = e.target.files && e.target.files[0];
-  e.target.value = '';
-  if (!f) return;
+  const input = e.target;
+  const f = input.files && input.files[0];
+  if (!f) { input.value = ''; return; }
   // la de la galería ya está en el carrete; solo se copian las hechas con la cámara de la app
-  if (e.target.id === 'fPhoto' && state.carrete !== false) { try { guardarEnCarrete(f); } catch (err) { console.warn(err); } }
+  if (input.id === 'fPhoto' && state.carrete !== false) {
+    try { await guardarEnCarrete(f); } catch (err) { console.warn(err); toast('No se pudo preparar la copia de la foto'); }
+  }
   try {
     curFoto = await comprimir(f);
     pintarFoto();
     if (!cur.visitada && !cur.hora) $('#fHora').value = ahora();
   } catch { toast('No se pudo leer la foto'); }
+  input.value = '';
 }
 
 async function guardarFicha() {
@@ -306,6 +327,7 @@ async function guardarFicha() {
   if (!it) return;
   if (cur.pct === null) { toast('Marca el porcentaje de ejecución'); return; }
   if (!curFoto && !confirm('No has hecho ninguna foto. ¿Guardar igualmente?')) return;
+  if (fotoPendiente && !confirm('La foto aún no está guardada en el carrete. ¿Guardar la visita sin copia?')) return;
   Object.assign(it, {
     direccion: $('#fDir').value.trim(),
     tipo: $('#fTipo').value.trim() || 'Acerado',
@@ -509,7 +531,7 @@ async function init() {
   $('#fDelete').onclick = borrarFicha;
   $('#fPhoto').onchange = onFoto;
   $('#fPhotoGal').onchange = onFoto;
-  $('#fSaveRoll').onclick = () => { if (fotoPendiente) compartirFoto(fotoPendiente).catch(() => {}); };
+  $('#fSaveRoll').onclick = guardarFotoIOS;
   $('#fTipo').oninput = pintarChips;
   document.querySelectorAll('#fPct button').forEach((b) => b.onclick = () => setPct(Number(b.dataset.v)));
   document.querySelectorAll('.stepper').forEach((s) => {
