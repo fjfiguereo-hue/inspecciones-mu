@@ -213,6 +213,8 @@ function abrirFicha(id) {
   setPct(cur.pct);
   pintarChips();
   pintarFoto();
+  fotoPendiente = null;
+  $('#fSaveRoll').classList.add('hidden');
   $('#ficha').classList.remove('hidden');
   $('#ficha .sheet-body').scrollTop = 0;
   history.pushState({ ficha: id }, '');
@@ -251,10 +253,46 @@ async function comprimir(file) {
     return c.toDataURL('image/jpeg', 0.78);
   } finally { URL.revokeObjectURL(url); }
 }
+// ---------- copia de la foto en el carrete del móvil ----------
+// Una web no puede escribir en Fotos sin que la persona lo confirme:
+//  · iPhone/iPad: se abre el menú Compartir → «Guardar imagen» (si iOS no lo deja abrir solo, aparece un botón).
+//  · Android y otros: se descarga la foto original (queda en Descargas, visible en la Galería).
+const esIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let fotoPendiente = null;
+function nombreFoto() {
+  const base = (cur && (cur.codigo || $('#fCod').value) || 'obra').replace(/[^\w-]+/g, '-');
+  return `${base}_${state.fecha}_${ahora().replace(':', '')}.jpg`;
+}
+async function compartirFoto(file) {
+  await navigator.share({ files: [file] });
+  fotoPendiente = null;
+  $('#fSaveRoll').classList.add('hidden');
+  toast('Foto guardada en el móvil ✓');
+}
+function guardarEnCarrete(original) {
+  const file = new File([original], nombreFoto(), { type: original.type || 'image/jpeg' });
+  if (esIOS && navigator.canShare && navigator.canShare({ files: [file] })) {
+    fotoPendiente = file;
+    compartirFoto(file).catch((err) => {
+      if (err && err.name === 'AbortError') return; // la ha cerrado: no insistir
+      $('#fSaveRoll').classList.remove('hidden');   // iOS pide pulsar un botón
+    });
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast('Copia de la foto guardada en el móvil');
+}
+
 async function onFoto(e) {
   const f = e.target.files && e.target.files[0];
   e.target.value = '';
   if (!f) return;
+  // la de la galería ya está en el carrete; solo se copian las hechas con la cámara de la app
+  if (e.target.id === 'fPhoto' && state.carrete !== false) { try { guardarEnCarrete(f); } catch (err) { console.warn(err); } }
   try {
     curFoto = await comprimir(f);
     pintarFoto();
@@ -414,6 +452,10 @@ async function compartir() {
 
 // ---------------- arranque ----------------
 async function init() {
+  // HTML de una versión anterior (caché del navegador): recargar una vez para traer el nuevo
+  if (!document.getElementById('mCarrete') || !document.getElementById('fSaveRoll')) {
+    if (!sessionStorage.getItem('recargado')) { sessionStorage.setItem('recargado', '1'); location.reload(); return; }
+  } else sessionStorage.removeItem('recargado');
   try {
     const s = await DB.get('state');
     if (s) state = s;
@@ -442,8 +484,10 @@ async function init() {
   const openMenu = () => {
     $('#mFecha').value = state.fecha; $('#mInsp').value = state.inspector;
     $('#mMailUrl').value = (state.correo && state.correo.url) || ''; $('#mMailKey').value = (state.correo && state.correo.clave) || '';
+    $('#mCarrete').checked = state.carrete !== false;
     abrir('#dlgMenu');
   };
+  $('#mCarrete').onchange = async (e) => { state.carrete = e.target.checked; await save(); };
   const guardarCorreo = async () => {
     state.correo = { url: $('#mMailUrl').value.trim(), clave: $('#mMailKey').value.trim() };
     await save();
@@ -455,7 +499,7 @@ async function init() {
   $('#mInsp').onchange = async (e) => { state.inspector = e.target.value.trim().toUpperCase() || state.inspector; await save(); render(); };
   $('#btnNuevoDia').onclick = async () => {
     if (!confirm('Se borrarán todas las obras y fotos de este listado (el seguimiento semanal se conserva). ¿Seguro?')) return;
-    state = { fecha: hoyISO(), inspector: state.inspector, items: [], semana: state.semana || {}, correo: state.correo };
+    state = { fecha: hoyISO(), inspector: state.inspector, items: [], semana: state.semana || {}, correo: state.correo, carrete: state.carrete };
     await save(); render(); $('#dlgMenu').classList.add('hidden');
   };
 
@@ -465,6 +509,7 @@ async function init() {
   $('#fDelete').onclick = borrarFicha;
   $('#fPhoto').onchange = onFoto;
   $('#fPhotoGal').onchange = onFoto;
+  $('#fSaveRoll').onclick = () => { if (fotoPendiente) compartirFoto(fotoPendiente).catch(() => {}); };
   $('#fTipo').oninput = pintarChips;
   document.querySelectorAll('#fPct button').forEach((b) => b.onclick = () => setPct(Number(b.dataset.v)));
   document.querySelectorAll('.stepper').forEach((s) => {

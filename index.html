@@ -62,6 +62,7 @@
       <div class="photo-retake hidden" id="fRetake">📷 Repetir foto</div>
     </label>
     <label class="gal-link"><input type="file" accept="image/*" id="fPhotoGal" hidden>o elegir de la galería</label>
+    <button type="button" class="btn ghost block hidden" id="fSaveRoll">📥 Guardar foto en el carrete</button>
 
     <div class="field">
       <span class="lbl">Dirección</span>
@@ -158,6 +159,7 @@
       <input type="text" id="mMailKey" placeholder="Clave" autocomplete="off" style="margin-top:8px">
       <div class="muted" style="margin:6px 0 0;font-size:12.5px">Si está configurado, cada informe generado se envía solo por correo.</div>
     </div>
+    <label class="check"><input type="checkbox" id="mCarrete"><span>Guardar una copia de cada foto en el móvil <small>(al hacerla con la cámara de la app)</small></span></label>
     <button class="btn danger block" id="btnNuevoDia">Empezar día nuevo (borrar todo)</button>
     <div class="modal-actions">
       <button class="btn primary" data-close>Hecho</button>

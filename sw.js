@@ -1,5 +1,5 @@
 // Guarda la app en el móvil para que funcione sin cobertura
-const CACHE = 'insp-mu-v5';
+const CACHE = 'insp-mu-v6';
 const CORE = ['./', 'index.html', 'styles.css', 'app.js', 'report.js', 'manifest.json',
   'assets/portada.jpg', 'assets/escudo.png', 'assets/logo-epg.png', 'assets/pie.jpg', 'assets/icon-192.png', 'assets/icon-512.png',
   'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js',
@@ -14,7 +14,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   e.respondWith(
-    fetch(e.request).then((r) => {
+    fetch(e.request, new URL(e.request.url).origin === location.origin ? { cache: 'no-cache' } : {}).then((r) => {
       if (r.ok || r.type === 'opaque') { const cp = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, cp)); }
       return r;
     }).catch(() => caches.match(e.request, { ignoreSearch: true }))
