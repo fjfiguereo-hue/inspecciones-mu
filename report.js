@@ -239,55 +239,75 @@ const Report = (() => {
     return { N, operTot, maq, ini: horas[0], fin: horas[horas.length - 1], term, sinIni, ejec, avance, conPers, porTipoOper, porTipoN, calas, compartidos, pend };
   }
 
-  function bars(obj, color2) {
-    const ent = Object.entries(obj).sort((a, b) => b[1] - a[1]).slice(0, 4);
-    const max = Math.max(1, ...ent.map((e) => e[1]));
+  function bars(obj, max = 3) {
+    const ent = Object.entries(obj).sort((a, b) => b[1] - a[1]).slice(0, max);
+    const top = Math.max(1, ...ent.map((e) => e[1]));
     const cols = [ORANGE, GREEN, '#3b7dd8', PURPLE];
     return ent.map(([k, v], i) => `
       <div style="display:flex;align-items:center;gap:6px;margin:5px 0;font-size:12px">
         <div style="width:62px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(k)}</div>
-        <div style="flex:1"><div class="bar" style="width:${Math.max(6, (v / max) * 100)}%;background:${cols[i] || color2}"></div></div>
+        <div style="flex:1"><div class="bar" style="width:${Math.max(6, (v / top) * 100)}%;background:${cols[i]}"></div></div>
         <div class="osw" style="width:22px;text-align:right;font-size:15px">${v}</div></div>`).join('');
   }
 
   async function tableHTML(rows, startN, x, y, w, rowH) {
     const fw = 80, fh = rowH - 5;
     let tr = '';
+    const clamp = (txt, fs, lh) => `<div style="font-size:${fs}px;line-height:${lh}px;max-height:${lh * 2}px;overflow:hidden;word-break:break-word">${esc(txt)}</div>`;
     for (let i = 0; i < rows.length; i++) {
       const it = rows[i];
       const f = await cover(it.foto, fw - 4, fh, 1.6);
-      tr += `<tr style="height:${rowH}px"><td class="n">${startN + i}</td><td class="u">${esc(it.direccion)}</td><td class="a">${esc(it.tipo)}</td>
+      const ufs = fitFs(it.direccion, 12, 30), tipo = String(it.tipo || '').replace(/Telecomunicaciones/i, 'Telecom.');
+      tr += `<tr style="height:${rowH}px"><td class="n">${startN + i}</td><td class="u">${clamp(it.direccion, ufs, Math.min(13, Math.floor((rowH - 3) / 2)))}</td><td class="a">${clamp(tipo, 10.5, 12)}</td>
         <td class="o">${it.operarios}</td><td class="o">${it.maquinistas || '—'}</td>
-        <td class="f">${f ? `<img src="${f}" style="height:${fh}px">` : ''}</td><td>${esc(it.hora)}</td><td class="c">${esc(it.codigo || 'No tiene')}</td></tr>`;
+        <td class="f">${f ? `<img src="${f}" style="height:${fh}px">` : ''}</td><td>${esc(it.hora)}</td><td class="c" style="font-size:${fitFs(it.codigo, 10, 14)}px">${esc(it.codigo || 'No tiene')}</td></tr>`;
     }
     return `<table class="tb" style="left:${x}px;top:${y}px;width:${w}px">
       <colgroup><col style="width:28px"><col style="width:114px"><col style="width:64px"><col style="width:48px"><col style="width:52px"><col style="width:${fw}px"><col style="width:40px"><col></colgroup>
       <tr><th>Nº</th><th>Ubicación</th><th>Actuación</th><th>Operarios</th><th>Maquinistas</th><th>Fotografía</th><th>Hora</th><th>Código GECOR</th></tr>${tr}</table>`;
   }
 
-  async function resumenPage(st, vis, s, tablaItems) {
-    const per = Math.ceil(tablaItems.length / 2);
-    const rowH = Math.min(34, Math.floor((262 - 22) / Math.max(per, 1)));
-    const t1 = await tableHTML(tablaItems.slice(0, per), 1, 12, 186, 522, rowH);
-    const t2 = await tableHTML(tablaItems.slice(per), per + 1, 546, 186, 522, rowH);
-    const extra = vis.length > tablaItems.length ? `<div class="abs" style="left:12px;top:440px;font-size:11px;color:#555">Continúa el listado en la página siguiente (${vis.length - tablaItems.length} inspecciones más).</div>` : '';
+  // ---------- reparto de la tabla entre páginas ----------
+  // Las filas miden siempre ROW px, así que se sabe exactamente cuántas caben y los paneles nunca tapan nada.
+  const ROW = 30, TH = 22, PANEL_TOP = 456, PIE_TOP = 700;
+  const cabe = (top, bottom) => 2 * Math.floor((bottom - top - 6 - TH) / ROW); // dos columnas
+  const CAP = {
+    resumenConPaneles: cabe(186, PANEL_TOP),   // 16
+    resumenSolo: cabe(186, PIE_TOP),           // 32
+    contConPaneles: cabe(140, PANEL_TOP),      // 18
+    contSolo: cabe(140, 780)                   // 40
+  };
+  function repartir(N) {
+    if (N <= CAP.resumenConPaneles) return [N];
+    let k = 2;
+    while (CAP.resumenSolo + CAP.contSolo * (k - 2) + CAP.contConPaneles < N) k++;
+    const ultima = Math.min(CAP.contConPaneles, Math.max(N - CAP.resumenSolo - CAP.contSolo * (k - 2), Math.ceil(N / k)));
+    let resto = N - ultima;
+    const out = [Math.min(CAP.resumenSolo, Math.ceil(resto / (k - 1)))];
+    resto -= out[0];
+    for (let i = 0; i < k - 2; i++) { const t = Math.ceil(resto / (k - 2 - i)); out.push(t); resto -= t; }
+    out.push(ultima);
+    return out;
+  }
+  async function tablas(rows, startN, top, bottom) {
+    const per = Math.ceil(rows.length / 2);
+    const rowH = Math.max(ROW, Math.min(34, Math.floor((bottom - top - 6 - TH) / Math.max(per, 1))));
+    return (await tableHTML(rows.slice(0, per), startN, 12, top, 522, rowH)) + (await tableHTML(rows.slice(per), startN + per, 546, top, 522, rowH));
+  }
+
+  function panelesHTML(s) {
     const P = (n) => (s.N ? n / s.N : 0);
 
-    const kpis = `
-      <div class="kpi" style="left:12px"><img src="${icon('clip', NAVY)}"><span class="n osw">${s.N}</span><span class="l osw">INSPECCIONES</span></div>
-      <div class="kpi" style="left:280px"><img src="${icon('people', NAVY)}"><span class="n osw">${s.operTot}</span><span class="l osw">OPERARIOS</span></div>
-      <div class="kpi" style="left:548px"><img src="${icon('digger', NAVY)}"><span class="n osw">${s.maq}</span><span class="l osw">MAQUINISTAS</span></div>
-      <div class="kpi" style="left:816px"><img src="${icon('clock', NAVY)}"><div class="j osw">JORNADA:<br>Inicio ${s.ini || '--:--'}h · Fin ${s.fin || '--:--'}h</div></div>`;
 
     const rrhh = `<div class="pn" style="left:12px;width:236px"><div class="ph2">BALANCE DE RECURSOS HUMANOS</div>
-      <div class="abs" style="left:14px;top:34px;display:flex;align-items:center;gap:6px;color:${NAVY}">
-        <img src="${icon('people', NAVY)}" style="width:34px"><div><div class="osw" style="font-size:28px;line-height:1">${s.operTot}</div><div style="font-size:11px">operarios</div></div>
-        <div class="osw" style="font-size:26px;margin:0 6px">+</div>
-        <img src="${icon('digger', NAVY)}" style="width:34px"><div><div class="osw" style="font-size:28px;line-height:1">${s.maq}</div><div style="font-size:11px">maquinistas</div></div></div>
-      <div class="abs" style="left:0;right:0;top:92px;text-align:center;color:${NAVY}"><span class="osw" style="font-size:26px">= ${s.operTot + s.maq}</span> <span style="font-size:14px;font-weight:700">personas</span></div>
-      ${s.compartidos.length ? `<div class="abs" style="left:10px;right:10px;top:126px;background:#e8effb;border-radius:4px;padding:3px 6px;font-size:9.5px;text-align:center">Equipo de ${esc(s.compartidos.join(', '))} contabilizado una sola vez.</div>` : ''}
-      <div class="abs" style="left:10px;right:10px;top:150px;background:${NAVY};color:#fff;border-radius:4px;text-align:center;font-family:Oswald,sans-serif;font-size:11.5px;height:20px;line-height:20px">OPERARIOS POR TIPO DE ACTUACIÓN</div>
-      <div class="abs" style="left:12px;right:12px;top:172px">${bars(s.porTipoOper)}</div></div>`;
+      <div class="abs" style="left:8px;right:8px;top:34px;display:flex;align-items:center;justify-content:center;gap:4px;color:${NAVY}">
+        <img src="${icon('people', NAVY)}" style="width:28px"><div><div class="osw" style="font-size:26px;line-height:1">${s.operTot}</div><div style="font-size:10px">operarios</div></div>
+        <div class="osw" style="font-size:22px;margin:0 4px">+</div>
+        <img src="${icon('digger', NAVY)}" style="width:28px"><div><div class="osw" style="font-size:26px;line-height:1">${s.maq}</div><div style="font-size:10px">maquinistas</div></div></div>
+      <div class="abs" style="left:0;right:0;top:84px;text-align:center;color:${NAVY};line-height:1"><span class="osw" style="font-size:24px">= ${s.operTot + s.maq}</span> <span style="font-size:14px;font-weight:700">personas</span></div>
+      ${s.compartidos.length ? `<div class="abs" style="left:10px;right:10px;top:120px;height:26px;overflow:hidden;background:#e8effb;border-radius:4px;padding:2px 6px;font-size:8.5px;line-height:11px;text-align:center">Equipo de ${esc(s.compartidos.join(', '))} contado una sola vez.</div>` : ''}
+      <div class="abs" style="left:10px;right:10px;top:152px;background:${NAVY};color:#fff;border-radius:4px;text-align:center;font-family:Oswald,sans-serif;font-size:11.5px;height:20px;line-height:20px">OPERARIOS POR TIPO DE ACTUACIÓN</div>
+      <div class="abs" style="left:12px;right:12px;top:174px">${bars(s.porTipoOper, 2)}</div></div>`;
 
     const dEst = donut([s.term.length, s.ejec, s.sinIni.length], [GREEN, ORANGE, GREY]);
     const estado = `<div class="pn" style="left:254px;width:192px"><div class="ph2">ESTADO DE EJECUCIÓN</div>
@@ -304,7 +324,7 @@ const Report = (() => {
       <div class="abs osw" style="left:58px;top:56px;width:80px;text-align:center;font-size:19px;color:${NAVY}">${pct1(s.avance)}</div>
       <div class="abs" style="left:0;right:0;top:112px;text-align:center;font-size:10px">Media de los porcentajes de las fichas.</div>
       <div class="abs" style="left:10px;right:10px;top:132px;background:${NAVY};color:#fff;border-radius:4px;text-align:center;font-family:Oswald,sans-serif;font-size:11.5px;height:20px;line-height:20px">TIPOS DE ACTUACIÓN</div>
-      <div class="abs" style="left:10px;right:10px;top:156px">${bars(s.porTipoN)}</div></div>`;
+      <div class="abs" style="left:10px;right:10px;top:156px">${bars(s.porTipoN, 3)}</div></div>`;
 
     const dPr = donut([s.conPers, s.N - s.conPers], [GREEN, GREY]);
     const pres = `<div class="pn" style="left:654px;width:192px"><div class="ph2">PRESENCIA DE PERSONAL</div>
@@ -325,6 +345,17 @@ const Report = (() => {
         ${s.pend ? `<div class="ob" style="color:#b3541a"><div class="bub" style="background:#f3d9c8"><img src="${icon('warn', '#b3541a')}"></div><div><b>${s.pend}</b> ${pl(s.pend, 'obra del listado no visitada', 'obras del listado no visitadas')}.</div></div>` : ''}
       </div></div>`;
 
+    return rrhh + estado + avance + pres + obs;
+  }
+  const PIE = `<img class="abs" src="assets/pie.jpg" style="left:0;top:${PIE_TOP}px;width:${W}px;height:70px">`;
+
+  // primera página del resumen: cabecera + KPIs + tabla (+ paneles si es la única)
+  async function resumenPage(st, s, rows, conPaneles) {
+    const kpis = `
+      <div class="kpi" style="left:12px"><img src="${icon('clip', NAVY)}"><span class="n osw">${s.N}</span><span class="l osw">INSPECCIONES</span></div>
+      <div class="kpi" style="left:280px"><img src="${icon('people', NAVY)}"><span class="n osw">${s.operTot}</span><span class="l osw">OPERARIOS</span></div>
+      <div class="kpi" style="left:548px"><img src="${icon('digger', NAVY)}"><span class="n osw">${s.maq}</span><span class="l osw">MAQUINISTAS</span></div>
+      <div class="kpi" style="left:816px"><img src="${icon('clock', NAVY)}"><div class="j osw">JORNADA:<br>Inicio ${s.ini || '--:--'}h · Fin ${s.fin || '--:--'}h</div></div>`;
     return `<div class="rp">
       <img class="abs" src="assets/escudo.png" style="left:16px;top:30px;height:88px">
       <img class="abs" src="assets/logo-epg.png" style="right:18px;top:34px;height:72px">
@@ -332,18 +363,17 @@ const Report = (() => {
       <div class="abs" style="left:225px;width:630px;top:78px;height:32px;background:#e3ecfb;border-radius:6px;display:flex;align-items:center;justify-content:center;gap:8px;color:${NAVY};font-size:15px">
         <img src="${icon('cal', NAVY)}" style="width:20px"><b class="osw" style="font-weight:500">FECHA:</b> ${dmy(st.fecha)}
         <img src="${icon('pin', NAVY)}" style="width:20px;margin-left:18px"><b class="osw" style="font-weight:500">ÁMBITO:</b> Término municipal de El Puerto de Santa María</div>
-      ${kpis}${t1}${t2}${extra}${rrhh}${estado}${avance}${pres}${obs}
-      <img class="abs" src="assets/pie.jpg" style="left:0;top:700px;width:${W}px;height:70px">
+      ${kpis}${await tablas(rows, 1, 186, conPaneles ? PANEL_TOP : PIE_TOP)}${conPaneles ? panelesHTML(s) : ''}
+      ${PIE}
       <div class="insp">Código inspector:${esc(st.inspector)}</div></div>`;
   }
 
-  async function tablaPage(st, rows, startN) {
-    const per = Math.ceil(rows.length / 2);
-    const rowH = Math.min(34, Math.floor((620 - 22) / Math.max(per, 1)));
+  // páginas de continuación; la última lleva los paneles abajo
+  async function tablaPage(st, s, rows, startN, conPaneles) {
     return `<div class="rp">${header(st, false)}
       <div class="abs osw" style="left:190px;width:700px;top:50px;text-align:center;color:${NAVY};font-size:26px">DETALLE DE INSPECCIONES (continuación)</div>
-      ${await tableHTML(rows.slice(0, per), startN, 12, 140, 522, rowH)}
-      ${await tableHTML(rows.slice(per), startN + per, 546, 140, 522, rowH)}
+      ${await tablas(rows, startN, 140, conPaneles ? PANEL_TOP : 780)}
+      ${conPaneles ? panelesHTML(s) + PIE : ''}
       <div class="insp">Código inspector:${esc(st.inspector)}</div></div>`;
   }
 
@@ -428,12 +458,15 @@ const Report = (() => {
 
     progress('Resumen…');
     const s = stats(vis, pend);
-    const MAXR = 16;
-    const img = await snap(holder, await resumenPage(st, vis, s, vis.slice(0, MAXR)));
-    add(img); progress('Resumen', img);
-    for (let i = MAXR; i < vis.length; i += 36) {
-      const im = await snap(holder, await tablaPage(st, vis.slice(i, i + 36), i + 1));
-      add(im); progress('Tabla', im);
+    const trozos = repartir(vis.length);
+    let ini = 0;
+    for (let p = 0; p < trozos.length; p++) {
+      const rows = vis.slice(ini, ini + trozos[p]);
+      const ultima = p === trozos.length - 1;
+      const html = p === 0 ? await resumenPage(st, s, rows, ultima) : await tablaPage(st, s, rows, ini + 1, ultima);
+      const im = await snap(holder, html);
+      add(im); progress(p === 0 ? 'Resumen' : 'Detalle', im);
+      ini += trozos[p];
     }
     if (sem) {
       const nP = Math.max(1, Math.ceil(sem.terminadas.length / SEM_ROWS), Math.ceil(sem.pendientes.length / SEM_ROWS));
