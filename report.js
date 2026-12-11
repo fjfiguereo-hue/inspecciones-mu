@@ -423,7 +423,7 @@ const Report = (() => {
       <div class="kpi" style="left:816px;top:134px;height:48px"><img src="${icon('chart', NAVY)}"><span class="n osw" style="font-size:30px">${tot ? Math.round(T.length / tot * 100) : 0}%</span><span class="l osw" style="font-size:16px">COMPLETADO</span></div>
       ${semTabla(tR, pag * SEM_ROWS + 1, 12, 522, GREEN, 'TERMINADAS', T.length, true)}
       ${semTabla(pR, pag * SEM_ROWS + 1, 546, 522, ORANGE, 'PENDIENTES DE TERMINAR', P.length, false)}
-      <div class="abs" style="left:12px;right:150px;top:742px;font-size:9.5px;line-height:12px;color:#555">Obras de la semana (lunes a ${corto(sem.hasta)}); la lista se reinicia cada lunes. «Inclusión en la app»: primera vez que la obra entró en la app (histórico, no cambia de una semana a otra). «Días en terminar»: días desde la inclusión hasta que se marcó al 100 %.</div>
+      <div class="abs" style="left:12px;right:150px;top:742px;font-size:9.5px;line-height:12px;color:#555">Obras de la semana (lunes a ${corto(sem.hasta)}); la lista se reinicia cada lunes. «Inclusión en la app»: primera vez que la obra entró en la app (histórico, no cambia de una semana a otra). «Días en terminar»: días naturales desde la inclusión hasta que se marcó al 100 %, contando ambos días.</div>
       <div class="insp">Código inspector:${esc(st.inspector)}</div></div>`;
   }
 

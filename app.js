@@ -125,7 +125,7 @@ function resumenSemana() {
   const h = state.historico || {};
   const todas = [...obras.entries()].map(([k, r]) => {
     const alta = (h[k] && h[k].alta && h[k].alta < r.desde) ? h[k].alta : r.desde;
-    return { ...r, alta, dias: r.fin ? diasEntre(alta, r.fin) : null };
+    return { ...r, alta, dias: r.fin ? diasEntre(alta, r.fin) + 1 : null };
   });
   return {
     lunes: lun, hasta: state.fecha,
