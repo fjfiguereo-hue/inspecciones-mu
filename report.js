@@ -387,19 +387,24 @@ const Report = (() => {
   };
   const SEM_ROWS = 20;
 
+  const fechaCorta = (iso) => { const [y, m, d] = iso.split('-').map(Number); return `${d}/${m}/${String(y).slice(2)}`; };
   function semTabla(rows, startN, x, w, color, titulo, total, terminada) {
     const rowH = 23;
+    const clamp = (txt, fs, lh) => `<div style="font-size:${fs}px;line-height:${lh}px;max-height:${lh * 2}px;overflow:hidden;word-break:break-word">${esc(txt)}</div>`;
+    const cols = terminada ? [26, 0, 66, 92, 56, 54, 46] : [26, 0, 66, 92, 56, 46, 60];
+    cols[1] = w - cols.reduce((a, b) => a + b, 0);
     const tr = rows.map((r, i) => `<tr style="height:${rowH}px"><td class="n" style="font-size:14px">${startN + i}</td>
-      <td class="u" style="font-size:${fitFs(r.direccion, 11.5, 30)}px">${esc(r.direccion)}</td><td class="a">${esc(r.tipo)}</td>
-      <td class="c">${esc(r.codigo || 'No tiene')}</td>
+      <td class="u">${clamp(r.direccion, Math.min(10.5, fitFs(r.direccion, 11, 34)), 11)}</td><td class="a">${clamp(String(r.tipo || '').replace(/Telecomunicaciones/i, 'Telecom.'), 9.5, 10)}</td>
+      <td class="c" style="font-size:${fitFs(r.codigo, 10, 14)}px">${esc(r.codigo || 'No tiene')}</td>
+      <td class="c">${fechaCorta(r.alta || r.desde)}</td>
       ${terminada
-        ? `<td class="c">${corto(r.desde)}</td><td class="c" style="color:${GREEN};font-weight:800">${corto(r.fin)}</td>`
-        : `<td class="o" style="font-size:14px;color:${r.pct === null ? '#9aa3b8' : NAVY}">${r.pct === null ? '—' : r.pct === 0 ? 'Inicio' : r.pct + '%'}</td><td class="c">${r.ultima ? corto(r.ultima) : '<span style="color:#b3541a">Sin visitar</span>'}</td>`}</tr>`).join('');
-    const vacio = !rows.length ? `<tr style="height:40px"><td colspan="6" style="color:#8a93a8;font-style:italic">Ninguna ${terminada ? 'obra terminada' : 'obra pendiente'} esta semana.</td></tr>` : '';
+        ? `<td class="c" style="color:${GREEN};font-weight:800">${corto(r.fin)}</td><td class="o" style="font-size:15px">${r.dias}</td>`
+        : `<td class="o" style="font-size:13px;color:${r.pct === null ? '#9aa3b8' : NAVY}">${r.pct === null ? '—' : r.pct === 0 ? 'Inicio' : r.pct + '%'}</td><td class="c">${r.ultima ? corto(r.ultima) : '<span style="color:#b3541a">Sin visitar</span>'}</td>`}</tr>`).join('');
+    const vacio = !rows.length ? `<tr style="height:40px"><td colspan="7" style="color:#8a93a8;font-style:italic">Ninguna ${terminada ? 'obra terminada' : 'obra pendiente'} esta semana.</td></tr>` : '';
     return `<div class="abs osw" style="left:${x}px;top:196px;width:${w}px;height:28px;background:${color};color:#fff;border-radius:6px 6px 0 0;font-size:15px;line-height:28px;padding-left:12px;font-weight:500;letter-spacing:.3px">${titulo} <span style="float:right;margin-right:12px;font-weight:700">${total}</span></div>
       <table class="tb" style="left:${x}px;top:224px;width:${w}px">
-      <colgroup><col style="width:30px"><col style="width:${w - 30 - 86 - 104 - 60 - 66}px"><col style="width:86px"><col style="width:104px"><col style="width:60px"><col style="width:66px"></colgroup>
-      <tr><th>Nº</th><th>Ubicación</th><th>Actuación</th><th>Código GECOR</th>${terminada ? '<th>En listado desde</th><th>Terminada</th>' : '<th>Último %</th><th>Última visita</th>'}</tr>${tr}${vacio}</table>`;
+      <colgroup>${cols.map((c) => `<col style="width:${c}px">`).join('')}</colgroup>
+      <tr><th>Nº</th><th>Ubicación</th><th>Actuación</th><th>Código GECOR</th><th>Inclusión en la app</th>${terminada ? '<th>Terminada</th><th>Días en terminar</th>' : '<th>Último %</th><th>Última visita</th>'}</tr>${tr}${vacio}</table>`;
   }
 
   function semanaPage(st, sem, pag, nPags) {
@@ -418,7 +423,7 @@ const Report = (() => {
       <div class="kpi" style="left:816px;top:134px;height:48px"><img src="${icon('chart', NAVY)}"><span class="n osw" style="font-size:30px">${tot ? Math.round(T.length / tot * 100) : 0}%</span><span class="l osw" style="font-size:16px">COMPLETADO</span></div>
       ${semTabla(tR, pag * SEM_ROWS + 1, 12, 522, GREEN, 'TERMINADAS', T.length, true)}
       ${semTabla(pR, pag * SEM_ROWS + 1, 546, 522, ORANGE, 'PENDIENTES DE TERMINAR', P.length, false)}
-      <div class="abs" style="left:12px;top:748px;font-size:10px;color:#555">Acumulado de lunes a ${corto(sem.hasta)}. Se reinicia cada lunes. Pendientes: obras del listado que aún no han llegado al 100 %.</div>
+      <div class="abs" style="left:12px;right:150px;top:742px;font-size:9.5px;line-height:12px;color:#555">Obras de la semana (lunes a ${corto(sem.hasta)}); la lista se reinicia cada lunes. «Inclusión en la app»: primera vez que la obra entró en la app (histórico, no cambia de una semana a otra). «Días en terminar»: días desde la inclusión hasta que se marcó al 100 %.</div>
       <div class="insp">Código inspector:${esc(st.inspector)}</div></div>`;
   }
 

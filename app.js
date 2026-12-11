@@ -66,7 +66,38 @@ function registrarDia() {
   }
   dias[state.fecha] = [...hoy.values()];
   state.semana = dias;
+  registrarHistorico(state.fecha, state.items.map((i) => ({ codigo: i.codigo, direccion: i.direccion, tipo: i.tipo, pct: i.visitada ? i.pct : null })));
 }
+
+// ---------------- histórico permanente (no se reinicia nunca) ----------------
+// Por obra: fecha de primera inclusión en la app ("alta") y fecha en que llegó al 100 % ("fin").
+function registrarHistorico(fecha, obras) {
+  const h = state.historico || (state.historico = {});
+  for (const o of obras) {
+    if (!o.codigo && !o.direccion) continue; // ficha vacía recién creada
+    const k = claveObra(o);
+    const r = h[k] || (h[k] = { alta: fecha });
+    if (fecha < r.alta) r.alta = fecha;
+    if (o.codigo) r.codigo = o.codigo;
+    if (o.direccion) r.direccion = o.direccion;
+    if (o.tipo) r.tipo = o.tipo;
+    if (o.pct === 100) { if (!r.fin || fecha < r.fin) r.fin = fecha; }
+    else if (o.pct !== null && o.pct !== undefined && r.fin === fecha) delete r.fin; // corregido el mismo día
+  }
+  // limpieza: obras terminadas hace más de un año
+  const limite = isoDe(new Date(Date.now() - 400 * 86400000));
+  for (const k of Object.keys(h)) if (h[k].fin && h[k].fin < limite) delete h[k];
+}
+// primera vez con esta versión: se arranca el histórico con los días que ya hay en el móvil
+function sembrarHistorico() {
+  if (state.historico) return;
+  state.historico = {};
+  for (const dia of Object.keys(state.semana || {}).sort()) registrarHistorico(dia, state.semana[dia]);
+}
+const diasEntre = (a, b) => {
+  const [y1, m1, d1] = a.split('-').map(Number), [y2, m2, d2] = b.split('-').map(Number);
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
+};
 function olvidarEnSemana(id) {
   const d = state.semana && state.semana[state.fecha];
   if (d) state.semana[state.fecha] = d.filter((o) => o.id !== id);
@@ -91,11 +122,15 @@ function resumenSemana() {
       }
     }
   }
-  const todas = [...obras.values()];
+  const h = state.historico || {};
+  const todas = [...obras.entries()].map(([k, r]) => {
+    const alta = (h[k] && h[k].alta && h[k].alta < r.desde) ? h[k].alta : r.desde;
+    return { ...r, alta, dias: r.fin ? diasEntre(alta, r.fin) : null };
+  });
   return {
     lunes: lun, hasta: state.fecha,
     terminadas: todas.filter((r) => r.fin).sort((a, b) => a.fin.localeCompare(b.fin)),
-    pendientes: todas.filter((r) => !r.fin).sort((a, b) => a.desde.localeCompare(b.desde) || (b.pct ?? -1) - (a.pct ?? -1))
+    pendientes: todas.filter((r) => !r.fin).sort((a, b) => a.alta.localeCompare(b.alta) || (b.pct ?? -1) - (a.pct ?? -1))
   };
 }
 
@@ -482,6 +517,7 @@ async function init() {
     const s = await DB.get('state');
     if (s) state = s;
     if (!state.semana || typeof state.semana !== 'object') state.semana = {};
+    sembrarHistorico();
   } catch (e) { console.warn(e); }
   render();
 
@@ -521,7 +557,7 @@ async function init() {
   $('#mInsp').onchange = async (e) => { state.inspector = e.target.value.trim().toUpperCase() || state.inspector; await save(); render(); };
   $('#btnNuevoDia').onclick = async () => {
     if (!confirm('Se borrarán todas las obras y fotos de este listado (el seguimiento semanal se conserva). ¿Seguro?')) return;
-    state = { fecha: hoyISO(), inspector: state.inspector, items: [], semana: state.semana || {}, correo: state.correo, carrete: state.carrete };
+    state = { fecha: hoyISO(), inspector: state.inspector, items: [], semana: state.semana || {}, historico: state.historico || {}, correo: state.correo, carrete: state.carrete };
     await save(); render(); $('#dlgMenu').classList.add('hidden');
   };
 
