@@ -75,12 +75,10 @@ function registrarHistorico(fecha, obras) {
   const h = state.historico || (state.historico = {});
   for (const o of obras) {
     if (!o.codigo && !o.direccion) continue; // ficha vacía recién creada
-    const k = claveObra(o);
+    const k = claveHistorico(h, o);
     const r = h[k] || (h[k] = { alta: fecha });
     if (fecha < r.alta) r.alta = fecha;
-    if (o.codigo) r.codigo = o.codigo;
-    if (o.direccion) r.direccion = o.direccion;
-    if (o.tipo) r.tipo = o.tipo;
+    absorber(r, o);
     if (o.pct === 100) { if (!r.fin || fecha < r.fin) r.fin = fecha; }
     else if (o.pct !== null && o.pct !== undefined && r.fin === fecha) delete r.fin; // corregido el mismo día
   }
@@ -102,20 +100,104 @@ function olvidarEnSemana(id) {
   const d = state.semana && state.semana[state.fecha];
   if (d) state.semana[state.fecha] = d.filter((o) => o.id !== id);
 }
-const claveObra = (o) => (o.codigo ? o.codigo.toUpperCase() : `${(o.direccion || '').toLowerCase()}|${(o.tipo || '').toLowerCase()}`);
+
+// ---------------- calas: un solo concepto («Cala») y un aviso por cada cala ----------------
+// La empresa (Endesa, telecomunicaciones, vado…) va entre paréntesis tras la dirección y distingue
+// dos calas de la misma dirección. Misma dirección + misma empresa = la misma cala, no se repite.
+const esCala = (o) => /\bcalas?\b/i.test(o.tipo || '');
+const esAcerado = (o) => /^\s*(acerados?)?\s*$/i.test(o.tipo || '');
+// «Cala Endesa» (versiones anteriores o escrito a mano) → tipo «Cala» y «(Endesa)» en la dirección
+function normCala(o) {
+  if (!esCala(o)) {
+    o.tipo = (o.tipo || '').trim() || 'Acerado';
+    // versiones anteriores: una cala mal leída quedaba como acerado con «(Cala …)» en la dirección
+    const c = esAcerado(o) ? quitarCala(o.direccion || '') : null;
+    if (c && c.dir) { o.tipo = 'Cala'; o.direccion = c.dir + c.emp.map((e) => ` (${e})`).join(''); }
+    return o;
+  }
+  const emp = o.tipo.replace(/\bcalas?\b/i, ' ').replace(/[()]/g, ' ').replace(/\s+/g, ' ').trim();
+  o.tipo = 'Cala';
+  if (emp && !empresaClave(o.direccion).split('+').includes(empresaClave(`(${emp})`))) o.direccion = `${o.direccion || ''} (${titulo(emp)})`.trim();
+  return o;
+}
+// lo que va entre paréntesis en la dirección, normalizado para comparar
+const empresaClave = (d) => ((d || '').match(/\([^)]*\)/g) || [])
+  .map((x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    .replace(/^telecom(unicacion(es)?)?$/, 'telecom').replace(/^aguas?$/, 'agua')).filter(Boolean).sort().join('+');
+// dirección simplificada para comparar: sin acentos, sin «calle», sin paréntesis ni signos
+function dirClave(d) {
+  return (d || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/\([^)]*\)?/g, ' ')
+    .replace(/^\s*(calle|c\/|c\.)\s*/, '')
+    .replace(/^\s*(avenida|avda|av)\b\.?/, 'avda ')
+    .replace(/^\s*(plaza|plza|pza|pl)\b\.?/, 'pza ')
+    .replace(/\b(numero|num|no)\b\.?\s*(?=\d)|n[º°]\s*/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ').trim();
+}
+const claveObra = (o) => (o.codigo ? o.codigo.toUpperCase()
+  : esCala(o) ? `cala|${dirClave(o.direccion)}|${empresaClave(o.direccion)}`
+  : `${(o.direccion || '').toLowerCase()}|${(o.tipo || '').toLowerCase()}`);
+function mismaObra(a, b) {
+  const ca = (a.codigo || '').toUpperCase(), cb = (b.codigo || '').toUpperCase();
+  if (ca && cb) return ca === cb; // dos códigos GECOR distintos son dos avisos distintos
+  if (esCala(a) && esCala(b)) { const d = dirClave(a.direccion); return !!d && d === dirClave(b.direccion) && empresaClave(a.direccion) === empresaClave(b.direccion); }
+  // un acerado sin código en la dirección de una cala no es otra obra: es la propia cala
+  const [cala, otra] = esCala(a) ? [a, b] : [b, a];
+  if (esCala(cala) && esAcerado(otra) && !otra.codigo) { const d = dirClave(cala.direccion); return !!d && d === dirClave(otra.direccion); }
+  return claveObra(a) === claveObra(b);
+}
+// pasa a r los datos de o; si r es una cala, un acerado nunca le cambia el tipo ni la dirección
+function absorber(r, o) {
+  if (o.codigo) r.codigo = o.codigo;
+  if (esCala(r) && !esCala(o)) return;
+  if (o.direccion) r.direccion = o.direccion;
+  if (o.tipo) r.tipo = o.tipo;
+}
+function claveHistorico(h, o) {
+  const k = claveObra(o);
+  if (h[k]) return k;
+  return Object.keys(h).find((x) => mismaObra(h[x], o)) || k;
+}
+// Datos guardados con versiones anteriores: unifica las calas sin perder ninguna visita hecha
+function unificarCalas() {
+  if (state.calasUnificadas) return false;
+  state.items.forEach(normCala);
+  const quedan = [];
+  for (const i of state.items) {
+    const n = quedan.findIndex((q) => (esCala(q) || esCala(i)) && mismaObra(q, i));
+    if (n < 0 || (quedan[n].visitada && i.visitada)) { quedan.push(i); continue; } // dos visitas hechas: no se borra ninguna
+    const [buena, sobra] = (i.visitada || (i.foto && !quedan[n].visitada && !quedan[n].foto)) ? [i, quedan[n]] : [quedan[n], i];
+    if (!buena.codigo) buena.codigo = sobra.codigo;
+    if (esCala(sobra) && !esCala(buena)) { buena.tipo = 'Cala'; buena.direccion = sobra.direccion; }
+    quedan[n] = buena;
+    olvidarEnSemana(sobra.id);
+  }
+  state.items = quedan;
+  for (const d of Object.keys(state.semana || {})) state.semana[d].forEach(normCala);
+  const h = {};
+  for (const r of Object.values(state.historico || {})) {
+    normCala(r);
+    const k = claveHistorico(h, r), y = h[k];
+    if (!y) { h[k] = r; continue; }
+    if (r.alta < y.alta) y.alta = r.alta;
+    absorber(y, { ...r, codigo: y.codigo || r.codigo });
+    if (y.fin && r.fin) { if (r.fin > y.fin) y.fin = r.fin; } else delete y.fin;
+  }
+  state.historico = h;
+  state.calasUnificadas = true;
+  return true;
+}
 function resumenSemana() {
   registrarDia();
   const lun = lunesDe(state.fecha);
   const dias = Object.keys(state.semana).filter((k) => k >= lun && k <= state.fecha).sort();
-  const obras = new Map();
+  const obras = [];
   for (const dia of dias) {
     for (const o of state.semana[dia]) {
-      const k = claveObra(o);
-      let r = obras.get(k);
-      if (!r) { r = { codigo: o.codigo, direccion: o.direccion, tipo: o.tipo, desde: dia, ultima: null, pct: null, fin: null }; obras.set(k, r); }
-      if (o.direccion) r.direccion = o.direccion;
-      if (o.tipo) r.tipo = o.tipo;
-      if (o.codigo) r.codigo = o.codigo;
+      if (!o.codigo && !o.direccion) continue; // ficha vacía
+      let r = obras.find((x) => mismaObra(x, o));
+      if (!r) { r = { codigo: o.codigo, direccion: o.direccion, tipo: o.tipo, desde: dia, ultima: null, pct: null, fin: null }; obras.push(r); }
+      absorber(r, o);
       if (o.pct !== null && o.pct !== undefined) {
         r.ultima = dia; r.pct = o.pct;
         if (o.pct === 100 && !r.fin) r.fin = dia;
@@ -123,7 +205,8 @@ function resumenSemana() {
     }
   }
   const h = state.historico || {};
-  const todas = [...obras.entries()].map(([k, r]) => {
+  const todas = obras.map((r) => {
+    const k = claveHistorico(h, r);
     const alta = (h[k] && h[k].alta && h[k].alta < r.desde) ? h[k].alta : r.desde;
     return { ...r, alta, dias: r.fin ? diasEntre(alta, r.fin) + 1 : null };
   });
@@ -153,28 +236,69 @@ function normDir(s) {
     .replace(/\s*,\s*/g, ', ');
   return s;
 }
+// Si la línea es una cala (la palabra puede ir en cualquier sitio) devuelve { dir, emp }; si no, null
+const EMPRESA = '(?:endesa|telecomunicaci[oó]n(?:es)?|telecom|telef[oó]nica|movistar|orange|vodafone|aguas?|apemsa|gas natural|gas|nedgia|electricidad|luz|fibra|saneamiento|vado)';
+function quitarCala(l) {
+  // «Calle Cala …» es el nombre de una calle, no una cala
+  if (!/\bcalas?\b/i.test(l.replace(/^(calle|c\/|avenida|avda\.?|plaza|paseo)\s*(de\s+)?(las?\s+)?calas?\b/i, ''))) return null;
+  const emp = [];
+  // «(CALA ENDESA)» → «(ENDESA)»; «(CALA)» → nada
+  l = l.replace(/\(\s*calas?\b[\s:.-]*(?:de\s+)?([^)]*)\)/ig, (_, r) => (r.trim() ? `(${r.trim()})` : ' '));
+  // «CALA ENDESA CALLE…», «CALA VADO…», «CALAS DE AGUAS EN…»
+  l = l.replace(/\bcalas?\b[\s:.-]*/i, '\u0001');
+  const re = new RegExp(`\u0001(?:(?:de|del|para|y)\\s+)?(${EMPRESA})\\b[\\s:,/.-]*`, 'i');
+  for (let m; (m = l.match(re)); ) { emp.push(m[1]); l = l.replace(re, '\u0001'); }
+  l = l.replace(/\u0001(?:en\s+)?/i, ' ');
+  // la empresa entre paréntesis se pone al final
+  l = l.replace(new RegExp(`\\(\\s*(${EMPRESA})\\s*\\)`, 'ig'), (_, e) => { emp.push(e); return ' '; });
+  return { dir: l.replace(/\s+/g, ' ').replace(/^[\s,:.-]+|[\s,:.-]+$/g, ''), emp: [...new Set(emp.map((e) => titulo(e)))] };
+}
 function parseListado(txt) {
   const out = [];
+  let codSuelto = '', cab = null; // código o «CALA …» en una línea sola: valen para la línea siguiente
   for (const raw of txt.split(/\r?\n/)) {
     let l = raw.replace(/\t/g, ' ').replace(/^[\s*•·\-–—]+/, '').replace(/\s+/g, ' ').trim();
     if (!l || /^[_\-=–—.\s]+$/.test(l)) continue;
     let codigo = '', tipo = 'Acerado';
     const m = l.match(/^([A-ZÑ]{2,6})\s*-?\s*(\d{4})\s*\/\s*(\d+)\s*(.*)$/i);
     if (m) { codigo = `${m[1].toUpperCase()}-${m[2]}/${m[3]}`; l = m[4]; }
-    const c = l.match(/^CALAS?\s+(.*)$/i);
-    if (c) {
-      let rest = c[1];
-      const vado = rest.match(/^VADO\s+(.*)$/i);
-      const par = rest.match(/\(([^)]+)\)\s*$/);
-      if (vado) { tipo = 'Cala Vado'; rest = vado[1]; }
-      else if (par) { tipo = 'Cala ' + titulo(par[1]); rest = rest.replace(/\(([^)]+)\)\s*$/, ''); }
-      else tipo = 'Cala';
-      l = rest;
+    if (/^acerados?\s*:?$/i.test(l)) { cab = null; codSuelto = codigo; continue; } // título de apartado
+    let cala = quitarCala(l);
+    if (cala && !cala.dir) {
+      const previa = out[out.length - 1];
+      if (/^\(/.test(l) && previa) { // «(CALA ENDESA)» debajo de su dirección
+        previa.tipo = 'Cala'; previa.direccion += cala.emp.map((e) => ` (${e})`).join('');
+      } else { cab = { emp: cala.emp, varias: /\bcalas\b/i.test(l) }; codSuelto = codigo || codSuelto; }
+      continue;
     }
-    if (!l) continue;
-    out.push({ codigo, direccion: normDir(l), tipo });
+    if (!l) { codSuelto = codigo; continue; }
+    if (cab && cab.varias && codigo && !cala) cab = null; // termina el apartado de calas
+    if (cab) { cala = { dir: cala ? cala.dir : l, emp: cala && cala.emp.length ? cala.emp : cab.emp }; if (!cab.varias) cab = null; }
+    codigo = codigo || codSuelto; codSuelto = '';
+    if (cala) { tipo = 'Cala'; l = cala.dir; }
+    const emp = cala ? cala.emp.map((e) => ` (${e})`).join('') : '';
+    out.push({ codigo, direccion: normDir(l) + emp, tipo });
   }
   return out;
+}
+// Separa lo que hay que añadir de lo que ya está (en la lista o repetido en el propio mensaje)
+function separarNuevos(lista) {
+  const nuevos = [], repes = new Map(), cambios = new Map(); // cambios: obra ya en la lista que pasa a ser cala o recibe código
+  // primero las calas: así un acerado repetido se reconoce aunque venga antes en el mensaje
+  const calas = lista.filter(esCala), resto = lista.filter((p) => !esCala(p));
+  const vista = state.items.map((x) => ({ codigo: x.codigo, direccion: x.direccion, tipo: x.tipo, _de: x }));
+  for (const p of [...calas, ...resto]) {
+    const todas = [...vista, ...nuevos];
+    const ya = todas.find((x) => clave(x) === clave(p)) || todas.find((x) => (esCala(x) || esCala(p)) && mismaObra(x, p));
+    if (!ya) { nuevos.push({ ...p, _n: lista.indexOf(p) }); continue; }
+    const antes = clave(ya);
+    if (esCala(p) && !esCala(ya)) { ya.tipo = 'Cala'; ya.direccion = p.direccion; }
+    if (!ya.codigo && p.codigo) ya.codigo = p.codigo;
+    if (ya._de && clave(ya) !== antes) cambios.set(ya._de, { codigo: ya.codigo, direccion: ya.direccion, tipo: ya.tipo });
+    repes.set(p, ya);
+  }
+  nuevos.sort((a, b) => a._n - b._n);
+  return { nuevos, repes, cambios };
 }
 const clave = (o) => `${(o.codigo || '').toUpperCase()}|${o.direccion.toLowerCase()}|${o.tipo.toLowerCase()}`;
 
@@ -226,7 +350,7 @@ function toast(msg, ms = 2200) {
 }
 
 // ---------------- ficha ----------------
-const TIPOS = ['Acerado', 'Calzada', 'Cala Endesa', 'Cala Telecomunicaciones', 'Cala Vado', 'Cala Aguas'];
+const TIPOS = ['Acerado', 'Calzada', 'Cala'];
 let cur = null; // copia en edición
 let curFoto = null;
 
@@ -363,10 +487,18 @@ async function guardarFicha() {
   if (cur.pct === null) { toast('Marca el porcentaje de ejecución'); return; }
   if (!curFoto && !confirm('No has hecho ninguna foto. ¿Guardar igualmente?')) return;
   if (fotoPendiente && !confirm('La foto aún no está guardada en el carrete. ¿Guardar la visita sin copia?')) return;
+  const datos = normCala({ direccion: $('#fDir').value.trim(), tipo: $('#fTipo').value, codigo: $('#fCod').value.trim().toUpperCase() });
+  // si la misma cala (dirección y empresa) ya está en la lista, se queda un solo aviso
+  let otras = esCala(datos) ? state.items.filter((x) => x.id !== it.id && mismaObra(x, datos)) : [];
+  if (esAcerado(datos)) { // acerado sin código donde hay una cala pendiente: es esa cala
+    const c = state.items.find((x) => x.id !== it.id && esCala(x) && !x.visitada && mismaObra(x, datos));
+    if (c) { otras = [c]; datos.tipo = 'Cala'; datos.direccion = c.direccion; }
+  }
+  if (otras.some((x) => x.visitada) && !confirm('Ya hay otra visita guardada de esta misma cala. Si aceptas, se queda solo esta y se borra la otra.')) return;
+  for (const x of otras) { if (!datos.codigo) datos.codigo = x.codigo; olvidarEnSemana(x.id); }
+  state.items = state.items.filter((x) => !otras.includes(x));
   Object.assign(it, {
-    direccion: $('#fDir').value.trim(),
-    tipo: $('#fTipo').value.trim() || 'Acerado',
-    codigo: $('#fCod').value.trim().toUpperCase(),
+    ...datos,
     operarios: Number($('#fOper').textContent) || 0,
     maquinistas: Number($('#fMaq').textContent) || 0,
     pct: cur.pct,
@@ -398,25 +530,24 @@ function cerrar(el) { el.closest('.modal').classList.add('hidden'); }
 let parsed = [];
 function previewListado() {
   parsed = parseListado($('#txtListado').value);
-  const exist = new Set(state.items.map(clave));
-  const nuevos = parsed.filter((p) => !exist.has(clave(p)));
+  const { nuevos, repes, cambios } = separarNuevos(parsed);
   $('#pegarPreview').innerHTML = parsed.length
-    ? `<div class="muted">${nuevos.length} obra(s) nuevas${parsed.length - nuevos.length ? `, ${parsed.length - nuevos.length} ya estaban` : ''}:</div>` +
-      parsed.map((p) => `<div class="pv"><b>${esc(p.direccion)}</b><span class="tag ${/^cala/i.test(p.tipo) ? 'cala' : ''}">${esc(p.tipo)}</span><span>${esc(p.codigo || 'sin código')}</span>${exist.has(clave(p)) ? '<span class="dup">(ya está)</span>' : ''}</div>`).join('')
+    ? `<div class="muted">${nuevos.length} obra(s) nuevas${parsed.length - nuevos.length ? `, ${repes.size} ${repes.size === 1 ? 'repetida' : 'repetidas'}` : ''}:</div>` +
+      parsed.map((p) => `<div class="pv"><b>${esc(p.direccion)}</b><span class="tag ${/^cala/i.test(p.tipo) ? 'cala' : ''}">${esc(p.tipo)}</span><span>${esc(p.codigo || 'sin código')}</span>${repes.has(p) ? '<span class="dup">(repetida, no se añade)</span>' : ''}</div>`).join('')
     : '';
-  $('#btnCargar').disabled = !nuevos.length;
-  $('#btnCargar').textContent = nuevos.length ? `Añadir ${nuevos.length}` : 'Añadir';
+  $('#btnCargar').disabled = !nuevos.length && !cambios.size;
+  $('#btnCargar').textContent = nuevos.length ? `Añadir ${nuevos.length}` : cambios.size ? 'Actualizar' : 'Añadir';
 }
 async function cargarListado() {
-  const exist = new Set(state.items.map(clave));
-  const nuevos = parsed.filter((p) => !exist.has(clave(p)));
+  const { nuevos, cambios } = separarNuevos(parsed);
+  for (const [item, datos] of cambios) Object.assign(item, datos);
   state.items.push(...nuevos.map(nuevoItem));
   await save();
   render();
   $('#dlgPegar').classList.add('hidden');
   $('#txtListado').value = '';
   previewListado();
-  toast(`${nuevos.length} obras añadidas`);
+  toast(nuevos.length ? `${nuevos.length} obras añadidas` : 'Listado actualizado');
 }
 
 // ---------------- informe ----------------
@@ -518,6 +649,7 @@ async function init() {
     if (s) state = s;
     if (!state.semana || typeof state.semana !== 'object') state.semana = {};
     sembrarHistorico();
+    if (unificarCalas()) await save();
   } catch (e) { console.warn(e); }
   render();
 
@@ -557,7 +689,7 @@ async function init() {
   $('#mInsp').onchange = async (e) => { state.inspector = e.target.value.trim().toUpperCase() || state.inspector; await save(); render(); };
   $('#btnNuevoDia').onclick = async () => {
     if (!confirm('Se borrarán todas las obras y fotos de este listado (el seguimiento semanal se conserva). ¿Seguro?')) return;
-    state = { fecha: hoyISO(), inspector: state.inspector, items: [], semana: state.semana || {}, historico: state.historico || {}, correo: state.correo, carrete: state.carrete };
+    state = { fecha: hoyISO(), inspector: state.inspector, items: [], semana: state.semana || {}, historico: state.historico || {}, calasUnificadas: true, correo: state.correo, carrete: state.carrete };
     await save(); render(); $('#dlgMenu').classList.add('hidden');
   };
 
